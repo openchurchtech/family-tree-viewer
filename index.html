@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Excel → Family Tree Viewer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- SheetJS for reading Excel in browser -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --bg: #020817;
+            --bg-elevated: #020817;
+            --border-subtle: #374151;
+            --border-strong: #4b5563;
+            --text-main: #e5e7eb;
+            --text-sub: #9ca3af;
+            --text-faint: #6b7280;
+            --accent: #818cf8;
+            --accent-soft: rgba(129, 140, 248, 0.18);
+            --radius: 10px;
+            --font: system-ui, -apple-system, BlinkMacSystemFont, -system-ui, sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 16px;
+            font-family: var(--font);
+            background: radial-gradient(circle at top, #020817, #020817);
+            color: var(--text-main);
+        }
+
+        h1 {
+            margin: 0 0 6px;
+            font-size: 1.1rem;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+        }
+
+        .hint {
+            font-size: 0.8rem;
+            color: var(--text-sub);
+            margin-bottom: 10px;
+            line-height: 1.5;
+        }
+
+        .hint code {
+            background: rgba(15, 23, 42, 0.9);
+            padding: 1px 4px;
+            border-radius: 4px;
+            border: 1px solid rgba(75, 85, 99, 0.8);
+            font-size: 0.72rem;
+            color: var(--accent);
+        }
+
+        .controls {
+            margin-bottom: 12px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+
+        input[type="file"] {
+            font-size: 0.78rem;
+            color: var(--text-main);
+            max-width: 260px;
+        }
+
+        .btn {
+            padding: 5px 11px;
+            font-size: 0.72rem;
+            border-radius: 999px;
+            border: 1px solid var(--border-subtle);
+            background: #020817;
+            color: var(--text-sub);
+            cursor: pointer;
+            transition: all 0.16s ease;
+        }
+
+        .btn:hover:not(:disabled) {
+            border-color: var(--accent);
+            color: var(--text-main);
+            box-shadow: 0 0 10px var(--accent-soft);
+        }
+
+        .btn:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+
+        #status {
+            font-size: 0.75rem;
+            color: var(--text-sub);
+        }
+
+        .tree-wrap {
+            margin-top: 14px;
+            padding: 10px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border-subtle);
+            background: var(--bg-elevated);
+            overflow: auto;
+            max-height: calc(100vh - 120px);
+        }
+
+        .roots-note {
+            font-size: 0.7rem;
+            color: var(--text-faint);
+            margin-top: 4px;
+        }
+
+        .tree {
+            display: inline-block;
+            white-space: nowrap;
+            padding: 8px;
+        }
+
+        .tree ul {
+            position: relative;
+            padding-top: 16px;
+            padding-left: 0;
+            display: flex;
+            justify-content: center;
+            gap: 14px;
+        }
+
+        .tree li {
+            list-style-type: none;
+            text-align: center;
+            position: relative;
+            padding: 16px 4px 0;
+        }
+
+        .tree li::before,
+        .tree li::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            border-top: 1px solid var(--border-subtle);
+            width: 50%;
+            height: 16px;
+        }
+
+        .tree li::before {
+            right: 50%;
+            border-right: 1px solid var(--border-subtle);
+        }
+
+        .tree li::after {
+            left: 50%;
+            border-left: 1px solid var(--border-subtle);
+        }
+
+        .tree li:only-child::before,
+        .tree li:only-child::after {
+            display: none;
+        }
+
+        .tree li:only-child {
+            padding-top: 0;
+        }
+
+        .tree li:first-child::before,
+        .tree li:last-child::after {
+            border: 0 none;
+        }
+
+        .tree li:last-child::before {
+            border-radius: 0 0 0 6px;
+        }
+
+        .tree li:first-child::after {
+            border-radius: 0 0 6px 0;
+        }
+
+        .person {
+            display: inline-block;
+            padding: 6px 8px;
+            min-width: 110px;
+            max-width: 170px;
+            font-size: 0.68rem;
+            text-align: left;
+            background: #020817;
+            border-radius: 10px;
+            border: 1px solid var(--border-strong);
+            box-shadow: 0 6px 14px rgba(0, 0, 0, 0.75);
+            white-space: normal;
+            transition: all 0.15s ease;
+        }
+
+        .person strong {
+            display: block;
+            font-size: 0.78rem;
+            color: #bfdbfe;
+            margin-bottom: 1px;
+        }
+
+        .person .meta {
+            font-size: 0.62rem;
+            color: var(--text-sub);
+            line-height: 1.3;
+        }
+
+        .person.placeholder {
+            border-style: dashed;
+            color: var(--text-sub);
+            background: #020817;
+            opacity: 0.86;
+        }
+
+        .badge {
+            margin-top: 2px;
+            padding: 1px 5px;
+            font-size: 0.55rem;
+            border-radius: 999px;
+            border: 1px solid var(--border-subtle);
+            display: inline-block;
+            color: var(--text-faint);
+        }
+
+        .person:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.95);
+            border-color: var(--accent);
+        }
+
+        .avatar-wrap {
+            text-align: center;
+            margin-bottom: 3px;
+        }
+
+        .avatar {
+            width: 34px;
+            height: 34px;
+            border-radius: 999px;
+            border: 1px solid var(--border-strong);
+            object-fit: cover;
+            background: #020817;
+            display: inline-block;
+        }
+
+        /* Couple card: visually one node containing two people */
+        .couple {
+            display: inline-flex;
+            gap: 6px;
+            padding: 6px;
+            border-radius: 12px;
+            border: 1px solid var(--border-strong);
+            background: #020817;
+            box-shadow: 0 6px 14px rgba(0, 0, 0, 0.9);
+        }
+
+        .couple .person {
+            box-shadow: none;
+            border-color: var(--border-subtle);
+            min-width: 90px;
+            max-width: 150px;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Excel → Family Tree Viewer</h1>
+    <div class="hint">
+        1 row = 1 person. Columns (case-insensitive):
+        <code>person</code>, <code>Father</code>, <code>mother</code>,
+        <code>spouse</code>, <code>Country</code>, <code>born</code>,
+        <code>occupation</code>, <code>location</code>, <code>email</code>,
+        <code>Phone</code>, <code>url</code> (image link).<br>
+        All sheets are scanned. Parents/children are linked by name (case-insensitive).<br>
+        If a person has a <code>spouse</code> that matches another person,
+        they are shown together in one card; children of either appear once below that card.
+    </div>
+    <button id="downloadTemplate" class="btn">⬇️ Download Excel Template</button>
+
+    <div class="controls">
+        <input id="fileInput" type="file" accept=".xlsx,.xls" />
+        <button id="rebuildBtn" class="btn" disabled>Rebuild Tree</button>
+        <span id="status">No file loaded.</span>
+    </div>
+
+    <div class="tree-wrap">
+        <div id="tree" class="tree">Upload an Excel file to render the family tree.</div>
+        <div id="rootsNote" class="roots-note"></div>
+    </div>
+
+    <script>
+        document.getElementById("downloadTemplate").addEventListener("click", () => {
+            const wb = XLSX.utils.book_new();
+
+            // Example dummy data — neutral template for users
+            const data = [
+                ["person", "Father", "mother", "spouse", "Country", "born", "occupation", "location", "email", "Phone", "url"],
+                ["John Doe", "Michael Doe", "Sarah Doe", "Jane Doe", "US", 1980, "Engineer", "New York", "john@example.com", "+1 202 555 0100", "https://picsum.photos/seed/johndoe/60"],
+                ["Jane Doe", "", "", "John Doe", "US", 1982, "Designer", "New York", "jane@example.com", "+1 202 555 0101", "https://picsum.photos/seed/janedoe/60"],
+                ["Michael Doe", "", "", "Sarah Doe", "US", 1950, "Retired", "Chicago", "michael@example.com", "+1 202 555 0102", "https://picsum.photos/seed/michael/60"],
+                ["Sarah Doe", "", "", "Michael Doe", "US", 1955, "Homemaker", "Chicago", "sarah@example.com", "+1 202 555 0103", "https://picsum.photos/seed/sarah/60"],
+                ["Emily Doe", "John Doe", "Jane Doe", "", "US", 2010, "Student", "New York", "emily@example.com", "+1 202 555 0104", "https://picsum.photos/seed/emily/60"],
+            ];
+
+            const ws = XLSX.utils.aoa_to_sheet(data);
+            XLSX.utils.book_append_sheet(wb, ws, "FamilyTemplate");
+
+            const wbout = XLSX.write(wb, {
+                bookType: "xlsx",
+                type: "array"
+            });
+            const blob = new Blob([wbout], {
+                type: "application/octet-stream"
+            });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "family_tree_template.xlsx";
+            link.click();
+        });
+        const placeholderAvatar =
+            "data:image/svg+xml;utf8," +
+            encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+        <defs>
+          <linearGradient id="g" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stop-color="#111827"/>
+            <stop offset="100%" stop-color="#1f2937"/>
+          </linearGradient>
+        </defs>
+        <rect width="80" height="80" rx="40" fill="url(#g)" />
+        <circle cx="40" cy="30" r="14" fill="#9ca3af" />
+        <path d="M16 66c4-14 10-20 24-20s20 6 24 20" fill="#9ca3af"/>
+      </svg>
+    `);
+
+        const fileInput = document.getElementById('fileInput');
+        const statusEl = document.getElementById('status');
+        const treeEl = document.getElementById('tree');
+        const rootsNoteEl = document.getElementById('rootsNote');
+        const rebuildBtn = document.getElementById('rebuildBtn');
+
+        let workbookData = null;
+        let people = {};
+        let roots = [];
+
+        let couplesByKey = {}; // cKey -> {key, aKey, bKey}
+        let personPrimaryCouple = {}; // personKey -> cKey
+        let inCouple = new Set();
+
+        const norm = v =>
+            v === null || v === undefined ? "" : String(v).trim().toLowerCase();
+
+        const clean = v => {
+            if (v === null || v === undefined) return "";
+            const s = String(v).trim();
+            if (!s || s.toLowerCase() === "nan") return "";
+            return s;
+        };
+
+        function parseWorkbook(wb) {
+            people = {};
+            roots = [];
+            couplesByKey = {};
+            personPrimaryCouple = {};
+            inCouple = new Set();
+            const parentLinks = [];
+
+            // 1) Read all sheets, build people + raw parent links
+            wb.SheetNames.forEach(sheetName => {
+                const sheet = wb.Sheets[sheetName];
+                if (!sheet) return;
+                const rows = XLSX.utils.sheet_to_json(sheet, {
+                    defval: ""
+                });
+                if (!rows || !rows.length) return;
+
+                rows.forEach(row => {
+                    const r = {};
+                    Object.entries(row).forEach(([k, v]) => {
+                        r[String(k).trim().toLowerCase()] = v;
+                    });
+
+                    const personName = clean(r["person"]);
+                    if (!personName) return;
+
+                    const key = norm(personName);
+                    const fatherRaw = clean(r["father"]);
+                    const motherRaw = clean(r["mother"]);
+
+                    people[key] = {
+                        key,
+                        name: personName,
+                        fatherKey: norm(fatherRaw),
+                        motherKey: norm(motherRaw),
+                        fatherRaw,
+                        motherRaw,
+                        spouseRaw: clean(r["spouse"]),
+                        spouseKey: norm(r["spouse"]),
+                        country: clean(r["country"]),
+                        born: clean(r["born"]),
+                        occupation: clean(r["occupation"]),
+                        location: clean(r["location"]),
+                        email: clean(r["email"]),
+                        phone: clean(r["phone"]),
+                        url: clean(r["url"]),
+                        placeholder: false,
+                        parents: [],
+                        children: []
+                    };
+
+                    if (fatherRaw) parentLinks.push({
+                        childKey: key,
+                        parentKey: norm(fatherRaw),
+                        parentRaw: fatherRaw
+                    });
+                    if (motherRaw) parentLinks.push({
+                        childKey: key,
+                        parentKey: norm(motherRaw),
+                        parentRaw: motherRaw
+                    });
+                });
+            });
+
+            // 2) Placeholder parents for missing referenced names
+            parentLinks.forEach(link => {
+                if (!link.parentKey) return;
+                if (!people[link.parentKey]) {
+                    people[link.parentKey] = {
+                        key: link.parentKey,
+                        name: link.parentRaw || "(Unknown)",
+                        fatherKey: "",
+                        motherKey: "",
+                        spouseRaw: "",
+                        spouseKey: "",
+                        country: "",
+                        born: "",
+                        occupation: "",
+                        location: "",
+                        email: "",
+                        phone: "",
+                        url: "",
+                        placeholder: true,
+                        parents: [],
+                        children: []
+                    };
+                }
+            });
+
+            // 3) Wire parent-child relationships
+            parentLinks.forEach(link => {
+                const child = people[link.childKey];
+                const parent = people[link.parentKey];
+                if (!child || !parent) return;
+                if (!parent.children.includes(child.key)) parent.children.push(child.key);
+                if (!child.parents.includes(parent.key)) child.parents.push(parent.key);
+            });
+
+            // 4) Build couples from spouse column
+            Object.values(people).forEach(p => {
+                if (!p.spouseKey) return;
+                const s = people[p.spouseKey];
+                if (!s) return; // spouse name not found as person
+                const pair = [p.key, s.key].sort();
+                const cKey = pair[0] + "|" + pair[1];
+                if (!couplesByKey[cKey]) {
+                    couplesByKey[cKey] = {
+                        key: cKey,
+                        aKey: pair[0],
+                        bKey: pair[1]
+                    };
+                }
+            });
+
+            // 5) Assign primary couple for each person, mark inCouple
+            Object.values(couplesByKey).forEach(c => {
+                if (!personPrimaryCouple[c.aKey]) personPrimaryCouple[c.aKey] = c.key;
+                if (!personPrimaryCouple[c.bKey]) personPrimaryCouple[c.bKey] = c.key;
+                inCouple.add(c.aKey);
+                inCouple.add(c.bKey);
+            });
+
+            // 6) Determine roots
+            roots = [];
+
+            // Root couples: both no parents
+            Object.values(couplesByKey).forEach(c => {
+                const a = people[c.aKey];
+                const b = people[c.bKey];
+                if (a && b && a.parents.length === 0 && b.parents.length === 0) {
+                    roots.push({
+                        type: "couple",
+                        cKey: c.key
+                    });
+                }
+            });
+
+            // Root solos: no parents, not in a couple, not placeholder
+            Object.values(people).forEach(p => {
+                if (p.parents.length === 0 && !p.placeholder && !inCouple.has(p.key)) {
+                    roots.push({
+                        type: "person",
+                        pKey: p.key
+                    });
+                }
+            });
+
+            // Fallback if nothing
+            if (!roots.length) {
+                Object.values(people).forEach(p => {
+                    if (p.parents.length === 0 && !p.placeholder) {
+                        if (inCouple.has(p.key)) {
+                            const cKey = personPrimaryCouple[p.key];
+                            if (cKey && !roots.find(r => r.type === "couple" && r.cKey === cKey)) {
+                                roots.push({
+                                    type: "couple",
+                                    cKey
+                                });
+                            }
+                        } else {
+                            roots.push({
+                                type: "person",
+                                pKey: p.key
+                            });
+                        }
+                    }
+                });
+            }
+        }
+
+        function personCard(p) {
+            const card = document.createElement("div");
+            card.className = "person" + (p.placeholder ? " placeholder" : "");
+
+            const aw = document.createElement("div");
+            aw.className = "avatar-wrap";
+            const img = document.createElement("img");
+            img.className = "avatar";
+            img.alt = p.name || "Profile";
+            if (p.url) {
+                img.src = p.url;
+                img.onerror = () => {
+                    img.src = placeholderAvatar;
+                };
+            } else {
+                img.src = placeholderAvatar;
+            }
+            aw.appendChild(img);
+            card.appendChild(aw);
+
+            const name = document.createElement("strong");
+            name.textContent = p.name || "(Unknown)";
+            card.appendChild(name);
+
+            const metaLines = [];
+            if (p.occupation) metaLines.push(p.occupation);
+
+            const l1 = [];
+            if (p.country) l1.push(p.country);
+            if (p.born) l1.push("b. " + p.born);
+            if (l1.length) metaLines.push(l1.join(" • "));
+
+            if (p.location) metaLines.push(p.location);
+
+            if (p.email || p.phone) {
+                const c = [];
+                if (p.email) c.push(p.email);
+                if (p.phone) c.push(p.phone);
+                metaLines.push(c.join(" • "));
+            }
+
+            if (metaLines.length) {
+                const meta = document.createElement("div");
+                meta.className = "meta";
+                meta.innerHTML = metaLines.join("<br>");
+                card.appendChild(meta);
+            }
+
+            if (p.placeholder) {
+                const badge = document.createElement("div");
+                badge.className = "badge";
+                badge.textContent = "Referenced as parent only";
+                card.appendChild(badge);
+            }
+
+            return card;
+        }
+
+        function coupleCard(c) {
+            const wrap = document.createElement("div");
+            wrap.className = "couple";
+            const a = people[c.aKey];
+            const b = people[c.bKey];
+            wrap.appendChild(personCard(a || {
+                name: c.aKey,
+                placeholder: true
+            }));
+            wrap.appendChild(personCard(b || {
+                name: c.bKey,
+                placeholder: true
+            }));
+            return wrap;
+        }
+
+        function getPrimaryCoupleKey(personKey) {
+            return personPrimaryCouple[personKey] || null;
+        }
+
+        // Core recursive builder
+        function buildUnit(unit, visitedCouples, visitedPeople) {
+            const li = document.createElement("li");
+
+            if (unit.type === "couple") {
+                const c = couplesByKey[unit.cKey];
+                if (!c) return li;
+                if (visitedCouples.has(c.key)) return li;
+                visitedCouples.add(c.key);
+
+                li.appendChild(coupleCard(c));
+
+                // children = union of each partner's children
+                const childrenKeys = new Set();
+                const a = people[c.aKey];
+                const b = people[c.bKey];
+                (a?.children || []).forEach(k => childrenKeys.add(k));
+                (b?.children || []).forEach(k => childrenKeys.add(k));
+
+                if (childrenKeys.size) {
+                    const ul = document.createElement("ul");
+                    const seen = new Set();
+
+                    childrenKeys.forEach(chKey => {
+                        const child = people[chKey];
+                        if (!child) return;
+
+                        const childCoupleKey = getPrimaryCoupleKey(chKey);
+                        if (childCoupleKey && couplesByKey[childCoupleKey]) {
+                            const id = "c:" + childCoupleKey;
+                            if (!seen.has(id)) {
+                                seen.add(id);
+                                const childLi = buildUnit({
+                                        type: "couple",
+                                        cKey: childCoupleKey
+                                    },
+                                    new Set(visitedCouples),
+                                    new Set(visitedPeople)
+                                );
+                                if (childLi.hasChildNodes()) ul.appendChild(childLi);
+                            }
+                        } else {
+                            const id = "p:" + chKey;
+                            if (!seen.has(id)) {
+                                seen.add(id);
+                                const childLi = buildUnit({
+                                        type: "person",
+                                        pKey: chKey
+                                    },
+                                    new Set(visitedCouples),
+                                    new Set(visitedPeople)
+                                );
+                                if (childLi.hasChildNodes()) ul.appendChild(childLi);
+                            }
+                        }
+                    });
+
+                    if (ul.hasChildNodes()) li.appendChild(ul);
+                }
+
+            } else if (unit.type === "person") {
+                const p = people[unit.pKey];
+                if (!p) return li;
+
+                if (visitedPeople.has(p.key)) return li;
+                visitedPeople.add(p.key);
+
+                // If this person is in a couple, show the couple node instead of solo
+                const ownCoupleKey = getPrimaryCoupleKey(p.key);
+                if (ownCoupleKey && couplesByKey[ownCoupleKey]) {
+                    return buildUnit({
+                            type: "couple",
+                            cKey: ownCoupleKey
+                        },
+                        visitedCouples,
+                        visitedPeople
+                    );
+                }
+
+                li.appendChild(personCard(p));
+
+                if ((p.children || []).length) {
+                    const ul = document.createElement("ul");
+                    const seen = new Set();
+
+                    (p.children || []).forEach(chKey => {
+                        const child = people[chKey];
+                        if (!child) return;
+
+                        const childCoupleKey = getPrimaryCoupleKey(chKey);
+                        if (childCoupleKey && couplesByKey[childCoupleKey]) {
+                            const id = "c:" + childCoupleKey;
+                            if (!seen.has(id)) {
+                                seen.add(id);
+                                const childLi = buildUnit({
+                                        type: "couple",
+                                        cKey: childCoupleKey
+                                    },
+                                    new Set(visitedCouples),
+                                    new Set(visitedPeople)
+                                );
+                                if (childLi.hasChildNodes()) ul.appendChild(childLi);
+                            }
+                        } else {
+                            const id = "p:" + chKey;
+                            if (!seen.has(id)) {
+                                seen.add(id);
+                                const childLi = buildUnit({
+                                        type: "person",
+                                        pKey: chKey
+                                    },
+                                    new Set(visitedCouples),
+                                    new Set(visitedPeople)
+                                );
+                                if (childLi.hasChildNodes()) ul.appendChild(childLi);
+                            }
+                        }
+                    });
+
+                    if (ul.hasChildNodes()) li.appendChild(ul);
+                }
+            }
+
+            return li;
+        }
+
+        function buildTree() {
+            treeEl.innerHTML = "";
+            rootsNoteEl.textContent = "";
+
+            if (!Object.keys(people).length) {
+                treeEl.textContent = "No valid rows found. Check column names & data.";
+                return;
+            }
+
+            if (!roots.length) {
+                treeEl.textContent = "No roots found (everyone has parents). Check names / links.";
+                return;
+            }
+
+            const labels = roots.slice(0, 8).map(r => {
+                if (r.type === "person") {
+                    const p = people[r.pKey];
+                    return p ? p.name : "(Unknown)";
+                } else {
+                    const c = couplesByKey[r.cKey];
+                    if (!c) return "(Couple)";
+                    const a = people[c.aKey],
+                        b = people[c.bKey];
+                    return `${a ? a.name : c.aKey} + ${b ? b.name : c.bKey}`;
+                }
+            });
+            const extra = roots.length > 8 ? ` +${roots.length - 8} more` : "";
+            rootsNoteEl.textContent =
+                "Roots (no parent matched by name, across all sheets): " +
+                labels.join(", ") + extra;
+
+            const topUl = document.createElement("ul");
+            roots.forEach(root => {
+                const li = buildUnit(root, new Set(), new Set());
+                if (li && li.hasChildNodes()) topUl.appendChild(li);
+            });
+            treeEl.appendChild(topUl);
+        }
+
+        function handleFile(file) {
+            if (!file) return;
+            statusEl.textContent = `Reading: ${file.name} ...`;
+
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const wb = XLSX.read(data, {
+                        type: "array"
+                    });
+                    workbookData = wb;
+                    parseWorkbook(wb);
+                    buildTree();
+                    rebuildBtn.disabled = false;
+                    statusEl.textContent =
+                        `Loaded ${file.name}. People: ${Object.keys(people).length}, Roots: ${roots.length}.`;
+                } catch (err) {
+                    console.error(err);
+                    statusEl.textContent = "Failed to read file. See console (F12).";
+                    treeEl.textContent = "Error parsing workbook.";
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        fileInput.addEventListener('change', e => {
+            handleFile(e.target.files[0]);
+        });
+
+        rebuildBtn.addEventListener('click', () => {
+            if (!workbookData) return;
+            parseWorkbook(workbookData);
+            buildTree();
+            statusEl.textContent =
+                `Tree rebuilt. People: ${Object.keys(people).length}, Roots: ${roots.length}.`;
+        });
+
+        treeEl.textContent = "Upload an Excel file to render the family tree.";
+    </script>
+</body>
+
+</html>
